@@ -1,59 +1,24 @@
 # First-Crossing Measurement
 
-**“서울에 산다”와 “교사다”가 같은 사람의 정보인지 모를 때, 식별 위험은 언제부터 생길까?**
+When it’s unclear who each clue describes, we consider all valid ways to assign clues to people. We measure when re-identification risk first arises under at least one assignment and when it holds under every assignment.
 
-누구의 정보인지 불확실한 단서가 하나씩 들어올 때, 세 가지 식별 위험 조건이 각각 처음 성립하는 시점을 계산한다. 전수조사와 동적 계획법(DP)의 결과를 비교한다.
+[Dynamic programming](src/fcm/frontier_dp.py) · [Exhaustive search](src/fcm/exact_oracle.py)
 
-> **관련 논문 · PaCIR · *Mathematics* 게재 승인(출판 전)**
->
-> Yeongseop Lee, ChanSung Jung, Yunsik Son. *PaCIR: Possible and Certain Candidate-Based Identification Risk under Uncertain Subject Linkage*.
->
-> PaCIR은 적어도 한 가지 귀속 가설에서 성립하는 위험과 모든 유효한 가설에서 성립하는 위험을 구분한다. 이 예제는 단서를 미리 정한 대상에 배정하는 모델에서 세 가지 판정의 최초 도달 시점을 비교한다.
+Related paper · **PaCIR**, accepted for publication in *Mathematics*.
 
-[데모](demo.py) · [입력 모델](src/fcm/model.py) · [전수조사](src/fcm/exact_oracle.py) · [Frontier DP](src/fcm/frontier_dp.py) · [회귀 테스트](tests/)
-
-## 실행
-
-Python 3.10 이상과 표준 라이브러리만 사용한다. Python 3.12와 3.13에서 검증했다. 저장소 최상위 폴더에서 다음 명령을 순서대로 실행한다.
+## Demo
 
 ```bash
-python demo.py
+python -X utf8 demo.py
+```
+
+<details>
+<summary>Run tests (Python 3.13)</summary>
+
+```bash
 cd src
 python -m unittest discover -s ../tests
 cd ..
 ```
 
-데모는 두 예제의 총 14개 시점에서 세 가지 DP 모드의 유효 배정 수와 위험 판정을 전수조사와 비교한다. 최초 도달 시점까지 일치하면 `PASS`를 출력한다. 테스트는 `src`에서 실행하며 39개가 모두 통과하면 `OK`가 표시된다.
-
-## 네 단서에서 위험을 처음 판정하는 시점
-
-대화에 등장하는 두 사람 `e1`, `e2`의 초기 후보는 각각 `{A, B, C}`다. 단서를 배정하면 기존 후보 중 그 단서에도 맞는 사람만 남긴다. **한 명만 남으면** 식별 위험이 있다고 본다(`K = 1`). 후보가 한 명도 남지 않는 배정은 제외한다.
-
-| 순서 | 단서에 맞는 후보 | 배정 가능 대상 | 처음 성립한 판정 | 이유 |
-|---:|---|---|---|---|
-| 1 | `{A, B}` 서울 거주 | e1 또는 e2 | — | 어느 쪽에 배정해도 후보가 두 명 이상이다. |
-| 2 | `{B, C}` 교사 | e1 또는 e2 | **POSSIBLE** | 두 단서를 같은 대상에 배정하면 `{A, B} ∩ {B, C} = {B}`다. 따로 배정하면 각자 두 명씩 남는다. |
-| 3 | `{B}` | e1 또는 e2 | **CERTAIN-ANY** | 모든 유효한 배정에서 적어도 한 대상의 후보가 한 명이다. 어느 대상인지는 달라질 수 있다. |
-| 4 | `{B}` | e1만 가능 | **C-FIXED** | 모든 유효한 배정에서 같은 대상인 e1의 후보가 한 명이다. |
-
-`C-FIXED`에서 고정되는 것은 위험에 놓인 대상이다. 일반적으로 그 대상에 남는 후보의 신원은 배정마다 달라질 수 있다.
-
-## DP가 배정 이력을 합치는 방법
-
-전수조사는 매 시점에 가능한 배정을 모두 확인한다. DP는 **대상별 후보집합**과 **이후 연결 검사를 위해 기억할 배정**이 모두 같으면 하나의 상태로 합치고, 그 상태가 대표하는 이력 수를 더한다.
-
-두 번째 예제에서는 후보집합이 `{A, B, C}`인 단서 10개를 각각 e1 또는 e2에 배정한다. 배정 이력은 2¹⁰개지만 후보집합은 항상 같다. 두 예제 모두 단서 간 연결 제약이 없어 각 단서를 처리한 직후 그 배정을 잊어도 된다.
-
-| DP 모드 | 배정을 기억하는 방식 | 단서 4개 | 대칭 단서 10개 |
-|---|---|---:|---:|
-| `retain_all` | 도착한 배정을 모두 유지 | 8개 상태 | 1,024개 상태 |
-| `oracle_future_links` (기본값) | 미래 연결을 미리 확인해 필요한 배정만 유지 | 4개 상태 | 1개 상태 |
-| `certified_closure` | 이후 참조가 없다고 보증된 배정만 제거 | 4개 상태 | 1개 상태 |
-
-마지막 두 모드에서 **배정 이력 수 ÷ 최종 상태 수**는 첫 예제에서 8 ÷ 4 = **2배**, 대칭 예제에서 1,024 ÷ 1 = **1,024배**다. 실행 시간과 메모리 사용량은 측정하지 않았다.
-
-## 한계
-
-- 후보집합과 배정 가능한 대상은 직접 입력한다. 실제 대화에서 단서를 추출하거나 개인의 신원을 확인하는 과정은 포함하지 않는다.
-- 유효한 배정이 하나도 없으면 `INCONSISTENT`로 표시한다. 이 경우 안전하다고 결론 내릴 수 없다.
-- 기본 모드는 오프라인 비교용이다. 미래 연결을 모르면 `retain_all`을 사용하거나 이전 단서를 다시 참조하지 않는다는 보증이 필요하다. 합칠 수 있는 상태가 적으면 계산량이 지수적으로 늘어날 수 있다.
+</details>
