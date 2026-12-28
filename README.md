@@ -4,7 +4,7 @@ When it’s unclear who each clue describes, we consider all valid ways to assig
 
 [Dynamic programming](src/fcm/frontier_dp.py) · [Exhaustive search](src/fcm/exact_oracle.py)
 
-Related paper · **PaCIR**, accepted for publication in *Mathematics*.
+Related paper · [**PaCIR**](https://www.mdpi.com/2227-7390/15/1/78) · *Mathematics, 15(1), 78* · 2027.
 
 ## Demo
 
