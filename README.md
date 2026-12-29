@@ -1,76 +1,68 @@
 # First-Crossing Measurement
 
-An exact dynamic programming algorithm for tracking re-identification risk across conversations with uncertain message assignments.
+Can we tell which chat is at risk of re-identification before we know who the speaker is?
 
-When messages lose their chat labels, several assignments may fit the available evidence. When can a privacy monitor tell which conversation is at risk?
+When chat labels are missing, a message may fit more than one conversation. This project uses exact dynamic programming (DP) to track all valid message assignments and record when each of four risk conditions first holds.
 
-## Three first-crossing conditions
+## Two chats, five observations
 
-| Condition | Meaning |
-| --- | --- |
-| `POSSIBLE` | At least one valid assignment puts a conversation at risk. |
-| `CERTAIN-ANY` | Every valid assignment puts at least one conversation at risk. |
-| `C-FIXED` | The same conversation is at risk in every valid assignment. |
+Each chat has one speaker. Both start with the same five fictional candidates. A candidate must match every clue assigned to that chat. At **K = 1**, a chat is at risk when exactly one candidate remains.
 
-The algorithm records the first step at which each condition holds. In `C-FIXED`, the conversation is fixed. The remaining candidate can still vary across assignments.
-
-## Two chats, four clues
-
-Both chats start with the same three candidates, A, B and C. A candidate must match every clue assigned to that chat. At **K = 1**, a chat is at risk when only one candidate remains.
-
-| Step | Matches | Source |
+| City | Born in March | Born in July |
 | --- | --- | --- |
-| 1 | {A, B} | Unknown |
-| 2 | {B, C} | Unknown |
-| 3 | {B} | Unknown |
-| 4 | {B} | Chat 1 |
+| Seoul | A | B |
+| Busan | C | D, E |
 
-| Condition | 1 | 2 | 3 | 4 |
-| --- | :---: | :---: | :---: | :---: |
-| `POSSIBLE` | — | ✓ | ✓ | ✓ |
-| `CERTAIN-ANY` | — | — | ✓ | ✓ |
-| `C-FIXED` | — | — | — | ✓ |
+| Step | Observation | First crossing |
+| :---: | --- | --- |
+| 1 | “I live in Seoul.” (Chat 1) | — |
+| 2 | “I was born in March.” (Chat unknown) | `POSSIBLE` |
+| 3 | “I live in Busan.” (Chat 2) | `CERTAIN-ANY` |
+| 4 | “I was born in July.” (Chat unknown) | `C-FIXED` |
+| 5 | The March birthday message is traced to Chat 1. | `C-UNION` |
 
-At step 2, only B fits if both clues came from the same chat. At step 3, only B matches the new clue, so at least one chat is at risk regardless of its source. At step 4, the source label confirms that Chat 1 is at risk.
+At **step 2**, one assignment puts a chat at risk (`POSSIBLE`). If the March message belongs to Chat 1, only A fits. If it belongs to Chat 2, both A and C fit.
 
-If the fourth message also loses its label, the first two crossing times stay the same, but `C-FIXED` is never reached.
+At **step 3**, every valid assignment puts at least one chat at risk (`CERTAIN-ANY`). The March message singles out A in Chat 1 or C in Chat 2, depending on its source.
+
+### Why C-FIXED and C-UNION differ
+
+At **step 4**, the two birth months must belong to different chats. Two assignments remain valid.
+
+| March message | July message | Chat 1 candidates | Chat 2 candidates |
+| --- | --- | --- | --- |
+| Chat 1 | Chat 2 | {A} | {D, E} |
+| Chat 2 | Chat 1 | {B} | {C} |
+
+**C-FIXED** holds because Chat 1 has exactly one candidate in every valid assignment. The candidate varies across assignments, so the union of Chat 1's candidate sets is **{A, B}**.
+
+At **step 5**, the recovered label rules out the second row. The union for Chat 1 shrinks to **{A}**. Now **C-UNION** holds because the same candidate is the only match for the same chat across all valid assignments. No new personal attribute was disclosed.
 
 ## State compression
 
-The dynamic program stores the remaining candidates for each chat and any earlier assignments that could still affect future constraints. It merges histories with identical states and keeps a count of how many histories each state represents.
+The DP merges histories when they have identical candidate sets for every chat and agree on all retained message assignments. It keeps a count of the histories each state represents.
 
-In the four-clue example, no later constraint refers back to an earlier clue. Eight valid assignment histories reduce to four final states. Five of those histories leave only B in both chats.
+The table shows **valid histories → DP states** at the final step of each example.
 
-| Chat 1 | Chat 2 | Histories |
-| --- | --- | ---: |
-| {B} | {A, B, C} | 1 |
-| {B} | {A, B} | 1 |
-| {B} | {B, C} | 1 |
-| {B} | {B} | 5 |
-| | **Total** | **8** |
+| Strategy | Birth months | Four clues | Ten neutral clues |
+| --- | ---: | ---: | ---: |
+| `retain_all` | 1 → 1 | 8 → 8 | 1,024 → 1,024 |
+| `oracle_future_links` | 1 → 1 | 8 → 4 | 1,024 → 1 |
+| `certified_closure` | 1 → 1 | 8 → 4 | 1,024 → 1 |
 
-The implementation supports three strategies for retaining earlier assignments.
+- **Birth months.** The recovered label rules out one of two histories. No states merge.
+- **Four clues.** Five of eight histories leave only B in both chats. Merging those five leaves four states.
+- **Ten neutral clues.** Each clue can go to either chat and leaves every candidate in play. All 2¹⁰ histories can share a single state.
 
-- `retain_all` keeps every assignment.
-- `oracle_future_links` uses knowledge of future constraints as an offline baseline.
-- `certified_closure` discards assignments once they are guaranteed to have no future references.
-
-## Validation
-
-The demo checks all three strategies against exhaustive search at every step and compares the first crossing time of each condition.
-
-| Example | Histories | DP states |
-| --- | ---: | ---: |
-| Four clues | 8 | 4 |
-| Ten interchangeable clues | 1,024 | 1 |
-
-These are final counts in `certified_closure` mode. In the ten-clue example, each clue can go to either chat and leaves all candidates in play.
+`retain_all` keeps every assignment. The offline baseline `oracle_future_links` looks ahead at future constraints. `certified_closure` drops an assignment only with a guarantee that no later constraint will refer to it.
 
 ## Relation to PaCIR
 
-[PaCIR](https://github.com/PLASS-Lab/PaCIR) uses SAT and one-to-one candidate matching to determine when re-identification risk first becomes possible or certain. First-Crossing tracks a fixed set of chats, allows the same candidate to appear in different chats, and also measures when a specific chat is at risk across all valid assignments.
+[PaCIR](https://github.com/PLASS-Lab/PaCIR) uses SAT and one-to-one candidate matching to determine when re-identification risk first becomes possible or certain. First-Crossing tracks a fixed set of chats and allows the same candidate to appear in different chats. At K = 1, it records when a particular chat is known to be at risk and when its speaker can be uniquely identified.
 
 ## Run the demo
+
+The [demo](demo.py) checks all three DP strategies against exhaustive search at each of the 19 steps across the three examples and compares all four first-crossing times.
 
 ```bash
 python -X utf8 demo.py

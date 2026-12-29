@@ -91,6 +91,71 @@ class ExactOracleTests(unittest.TestCase):
         self.assertEqual(last.feasible_assignment_count, 2)
         self.assertTrue(last.c_fixed)
         self.assertEqual(result.tau_certain_episode, 2)
+        # Each episode still has {A, B} across the two assignments.
+        self.assertFalse(last.c_union)
+        self.assertIsNone(result.tau_c_union)
+
+    def test_four_crossings_with_delayed_source_confirmation(self) -> None:
+        assets = frozenset("ABCDE")
+        clues = (
+            Fragment("seoul", 10, frozenset("AB"), E1_ONLY),
+            Fragment("march", 20, frozenset("AC"), BOTH),
+            Fragment("busan", 30, frozenset("CDE"), frozenset({"e2"})),
+            Fragment("july", 40, frozenset("BDE"), BOTH),
+            # No new attribute. The link confirms which chat mentioned March.
+            Fragment("confirm", 50, assets, E1_ONLY),
+        )
+        options = dict(assets=assets, anchors=dict.fromkeys(EPISODES, assets))
+        instance = scenario(
+            *clues, must_links=frozenset({("march", "confirm")}), **options
+        )
+        result = evaluate(instance)
+        self.assertEqual(
+            [
+                (v.possible, v.certain_any, v.c_fixed, v.c_union)
+                for v in result.verdicts
+            ],
+            [
+                (False, False, False, False),
+                (True, False, False, False),
+                (True, True, False, False),
+                (True, True, True, False),
+                (True, True, True, True),
+            ],
+        )
+        self.assertEqual(result.tau_possible, 2)
+        self.assertEqual(result.tau_certain, 3)
+        self.assertEqual(result.tau_certain_episode, 4)
+        self.assertEqual(result.tau_c_union, 5)
+        unlinked = evaluate(scenario(*clues, **options))
+        self.assertEqual(result.verdicts[:4], unlinked.verdicts[:4])
+        self.assertIsNone(unlinked.tau_c_union)
+
+    def test_union_can_identify_one_episode_across_multiple_assignments(self) -> None:
+        # The first clue can go to either episode. In both cases, only B
+        # remains for e2, while e1 still has at least two candidates.
+        instance = scenario(
+            FIRST,
+            Fragment("labelled", 20, frozenset({"B"}), frozenset({"e2"})),
+        )
+        result = evaluate(instance)
+        self.assertEqual(result.verdicts[-1].feasible_assignment_count, 2)
+        self.assertTrue(result.verdicts[-1].c_union)
+        self.assertEqual(result.tau_c_union, 2)
+
+    def test_union_counts_distinct_ids_at_threshold(self) -> None:
+        # The first two fragments force a swap of A and B. A neutral third
+        # fragment doubles the history count without changing either union.
+        instance = scenario(
+            Fragment("a", 10, frozenset("A"), BOTH),
+            Fragment("b", 20, frozenset("B"), BOTH),
+            Fragment("neutral", 30, ASSETS, BOTH),
+            threshold_k=2,
+        )
+        result = evaluate(instance)
+        self.assertEqual([v.c_union for v in result.verdicts], [False, True, True])
+        self.assertEqual(result.verdicts[-1].feasible_assignment_count, 4)
+        self.assertEqual(result.tau_c_union, 2)
 
     def test_no_feasible_assignment_does_not_imply_certainty(self) -> None:
         instance = scenario(
@@ -104,6 +169,8 @@ class ExactOracleTests(unittest.TestCase):
         self.assertFalse(last.possible)
         self.assertFalse(last.certain_any)
         self.assertFalse(last.c_fixed)
+        self.assertFalse(last.c_union)
+        self.assertIsNone(result.tau_c_union)
         self.assertEqual(result.tau_inconsistent, 2)
         self.assertIsNone(result.tau_possible)
         self.assertIsNone(result.tau_certain)
@@ -129,6 +196,7 @@ class ExactOracleTests(unittest.TestCase):
         self.assertEqual(result.tau_possible, 0)
         self.assertEqual(result.tau_certain, 0)
         self.assertEqual(result.tau_certain_episode, 0)
+        self.assertEqual(result.tau_c_union, 0)
         self.assertIsNone(result.tau_inconsistent)
 
     def test_later_inconsistency_preserves_first_crossings(self) -> None:
@@ -141,8 +209,10 @@ class ExactOracleTests(unittest.TestCase):
         self.assertEqual(result.tau_possible, 1)
         self.assertEqual(result.tau_certain, 1)
         self.assertEqual(result.tau_certain_episode, 1)
+        self.assertEqual(result.tau_c_union, 1)
         self.assertEqual(result.tau_inconsistent, 2)
         self.assertFalse(result.verdicts[-1].consistent)
+        self.assertFalse(result.verdicts[-1].c_union)
 
 
 if __name__ == "__main__":

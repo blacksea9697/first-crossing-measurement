@@ -52,6 +52,7 @@ class FrontierAgreementTests(unittest.TestCase):
                 self.assertEqual(
                     actual.tau_certain_episode, expected.tau_certain_episode
                 )
+                self.assertEqual(actual.tau_c_union, expected.tau_c_union)
                 self.assertEqual(actual.tau_inconsistent, expected.tau_inconsistent)
                 for turn, ref in zip(actual.turns, expected.verdicts, strict=True):
                     self.assertEqual(turn.prefix_length, ref.prefix_length)
@@ -60,6 +61,7 @@ class FrontierAgreementTests(unittest.TestCase):
                     self.assertEqual(turn.possible, ref.possible)
                     self.assertEqual(turn.certain_any, ref.certain_any)
                     self.assertEqual(turn.c_fixed, ref.c_fixed)
+                    self.assertEqual(turn.c_union, ref.c_union)
 
     def test_distinct_crossings_and_history_counts(self) -> None:
         instance = scenario(
@@ -69,6 +71,69 @@ class FrontierAgreementTests(unittest.TestCase):
             Fragment("f4", 40, frozenset({"B"}), E1),
         )
         self.assert_matches_oracle(instance, close_each(4))
+
+    def test_source_confirmation_narrows_the_union_on_arrival(self) -> None:
+        assets = frozenset("ABCDE")
+        instance = Instance(
+            assets=assets,
+            episodes=EPISODES,
+            anchors=dict.fromkeys(EPISODES, assets),
+            fragments=(
+                Fragment("seoul", 10, frozenset("AB"), E1),
+                Fragment("march", 20, frozenset("AC"), BOTH),
+                Fragment("busan", 30, frozenset("CDE"), frozenset({"e2"})),
+                Fragment("july", 40, frozenset("BDE"), BOTH),
+                Fragment("confirm", 50, assets, E1),
+            ),
+            must_links=frozenset({("march", "confirm")}),
+        )
+        # Keep the March assignment until its source is confirmed at step 5.
+        schedule = {1: {"seoul"}, 3: {"busan"}, 4: {"july"}, 5: {"march", "confirm"}}
+        self.assert_matches_oracle(instance, schedule)
+        result = frontier_dp.evaluate(instance)
+        self.assertEqual(result.tau_certain_episode, 4)
+        self.assertEqual(result.tau_c_union, 5)
+        self.assertFalse(result.turns[3].c_union)
+        self.assertTrue(result.turns[4].c_union)
+
+    def test_union_counts_ids_not_merged_histories(self) -> None:
+        # The possible pairs are (A, B) and (B, A). The neutral clue
+        # doubles the history count while both unions remain {A, B}.
+        for k, onset in ((1, None), (2, 2)):
+            with self.subTest(k=k):
+                instance = scenario(
+                    Fragment("f1", 10, frozenset("A"), BOTH),
+                    Fragment("f2", 20, frozenset("B"), BOTH),
+                    Fragment("f3", 30, ASSETS, BOTH),
+                    threshold_k=k,
+                )
+                self.assert_matches_oracle(instance, close_each(3))
+                result = frontier_dp.evaluate(instance)
+                self.assertEqual(result.tau_certain_episode, 2)
+                self.assertEqual(result.tau_c_union, onset)
+                self.assertEqual(result.turns[-1].history_count, 4)
+                self.assertEqual(result.turns[-1].dp_state_count, 2)
+
+    def test_union_can_hold_for_only_the_second_episode(self) -> None:
+        # The first clue remains ambiguous, but e2 always has just B.
+        instance = scenario(
+            Fragment("f1", 10, frozenset("AB"), BOTH),
+            Fragment("f2", 20, frozenset("B"), frozenset({"e2"})),
+        )
+        self.assert_matches_oracle(instance, close_each(2))
+        result = frontier_dp.evaluate(instance)
+        self.assertEqual(result.turns[-1].dp_state_count, 2)
+        self.assertEqual(result.tau_c_union, 2)
+
+    def test_union_at_anchor_keeps_zero_onset(self) -> None:
+        instance = Instance(
+            assets=ASSETS,
+            episodes=EPISODES,
+            anchors={"e1": frozenset("A"), "e2": ASSETS},
+            fragments=(Fragment("f1", 10, ASSETS, BOTH),),
+        )
+        self.assert_matches_oracle(instance, close_each(1))
+        self.assertEqual(frontier_dp.evaluate(instance).tau_c_union, 0)
 
     def test_links_can_close_on_the_turn_of_the_last_reference(self) -> None:
         instance = scenario(
@@ -112,6 +177,8 @@ class FrontierAgreementTests(unittest.TestCase):
         self.assert_matches_oracle(instance, close_each(2))
         result = frontier_dp.evaluate(instance)
         self.assertEqual(result.tau_inconsistent, 2)
+        self.assertEqual(result.tau_c_union, 1)
+        self.assertFalse(result.turns[-1].c_union)
         self.assertEqual(result.turns[-1].dp_state_count, 0)
         self.assertIsNone(result.final_compression_ratio)
 

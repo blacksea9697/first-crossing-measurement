@@ -1,19 +1,18 @@
 """Exhaustive assignment-enumeration oracle.
 
-Ground truth for small instances: enumerate every assignment of fragments to
-episodes in their domains, filter by must/cannot-link feasibility and non-empty
-candidate intersections, and compute Possible_t / Certain_t per prefix.
+For each prefix, an episode is at risk in an assignment if it has 1 to K
+remaining candidates. When at least one assignment is feasible:
 
-Two certainty notions are reported (they coincide when |episodes| == 1):
-- Certain_t (forall-world / exists-episode): every feasible world identifies
-  *some* episode — aggregate risk; the identified episode may differ by world.
-- Certain-episode_t (exists-episode / forall-world): a *fixed* episode has an
-  identifying-size candidate set in every feasible world. This does not by
-  itself guarantee the same asset ID across worlds. Implies Certain_t.
+- POSSIBLE: some assignment puts at least one episode at risk.
+- CERTAIN-ANY: every assignment puts at least one episode at risk.
+- C-FIXED: the same episode is at risk in every assignment.
+- C-UNION: for some episode, at most K distinct candidates remain across
+  all feasible assignments. At K = 1, they all point to the same candidate.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import product
 
@@ -28,6 +27,7 @@ class PrefixVerdict:
     possible: bool
     certain: bool  # forall-world exists-episode
     certain_episode: bool  # exists-episode forall-world (implies certain)
+    c_union: bool = False
 
     @property
     def certain_any(self) -> bool:
@@ -51,48 +51,31 @@ class OracleResult:
     tau_certain: int | None
     tau_certain_episode: int | None
     tau_inconsistent: int | None
+    tau_c_union: int | None = None
 
 
-def _feasible(
+def _feasible_vectors(
     instance: Instance,
     fragments: tuple[Fragment, ...],
-    assignment: tuple[str, ...],
-) -> bool:
-    arrived = {fragment.fragment_id for fragment in fragments}
-    episode_of = {
-        fragment.fragment_id: episode
-        for fragment, episode in zip(fragments, assignment)
-    }
-    must, cannot = instance.active_links(arrived)
-    for left, right in must:
-        if episode_of[left] != episode_of[right]:
-            return False
-    for left, right in cannot:
-        if episode_of[left] == episode_of[right]:
-            return False
-    for episode in instance.episodes:
-        candidates = set(instance.anchors[episode])
-        for fragment, assigned in zip(fragments, assignment):
-            if assigned == episode:
-                candidates &= fragment.candidate_assets
-        if not candidates:
-            return False
-    return True
+) -> Iterator[tuple[frozenset[str], ...]]:
+    """Yield one candidate vector per feasible assignment, in episode order."""
+    ids = [fragment.fragment_id for fragment in fragments]
+    domains = [sorted(fragment.episode_domain) for fragment in fragments]
+    must, cannot = instance.active_links(set(ids))
+    for assignment in product(*domains):
+        episode_of = dict(zip(ids, assignment))
+        if any(episode_of[a] != episode_of[b] for a, b in must):
+            continue
+        if any(episode_of[a] == episode_of[b] for a, b in cannot):
+            continue
 
-
-def _episode_risks(
-    instance: Instance,
-    fragments: tuple[Fragment, ...],
-    assignment: tuple[str, ...],
-) -> tuple[bool, ...]:
-    risks = []
-    for episode in instance.episodes:
-        candidates = set(instance.anchors[episode])
-        for fragment, assigned in zip(fragments, assignment):
-            if assigned == episode:
-                candidates &= fragment.candidate_assets
-        risks.append(identified(frozenset(candidates), instance.threshold_k))
-    return tuple(risks)
+        candidates = dict(instance.anchors)
+        for fragment, episode in zip(fragments, assignment):
+            candidates[episode] &= fragment.candidate_assets
+            if not candidates[episode]:
+                break
+        else:
+            yield tuple(candidates[episode] for episode in instance.episodes)
 
 
 def evaluate(instance: Instance) -> OracleResult:
@@ -100,41 +83,47 @@ def evaluate(instance: Instance) -> OracleResult:
     tau_possible: int | None = None
     tau_certain: int | None = None
     tau_certain_episode: int | None = None
+    tau_c_union: int | None = None
     tau_inconsistent: int | None = None
-    # t=0 semantics: before any fragment, every assignment interpretation
-    # shares the anchor sets, so an already-identified anchor means onset 0
-    # (for a fixed episode, hence for both certainty notions).
+    # At t=0 the anchors form the only vector, so all four conditions agree.
     if any(
-        identified(frozenset(instance.anchors[episode]), instance.threshold_k)
+        identified(instance.anchors[episode], instance.threshold_k)
         for episode in instance.episodes
     ):
         tau_possible = 0
         tau_certain = 0
         tau_certain_episode = 0
+        tau_c_union = 0
     for prefix_length in range(1, len(instance.fragments) + 1):
         fragments = instance.fragments[:prefix_length]
-        domains = [sorted(fragment.episode_domain) for fragment in fragments]
         feasible_count = 0
         any_risk = False
         all_risk = True
         stable = [True] * len(instance.episodes)
-        for assignment in product(*domains):
-            if not _feasible(instance, fragments, assignment):
-                continue
+        # A later link can rule out an earlier assignment. Rebuild each
+        # episode's union from just the assignments feasible at this prefix.
+        pooled: list[set[str]] = [set() for _ in instance.episodes]
+        for vector in _feasible_vectors(instance, fragments):
             feasible_count += 1
-            risks = _episode_risks(instance, fragments, assignment)
-            if any(risks):
+            world_risk = False
+            for index, candidates in enumerate(vector):
+                pooled[index].update(candidates)
+                if identified(candidates, instance.threshold_k):
+                    world_risk = True
+                else:
+                    stable[index] = False
+            if world_risk:
                 any_risk = True
             else:
                 all_risk = False
-            for index, risk in enumerate(risks):
-                if not risk:
-                    stable[index] = False
         consistent = feasible_count > 0
         # An empty model is neither SAFE nor ALERT. In particular, universal
         # certainty must not become vacuously true over an empty world set.
         certain = consistent and any_risk and all_risk
         certain_episode = consistent and any(stable)
+        c_union = consistent and any(
+            identified(frozenset(pool), instance.threshold_k) for pool in pooled
+        )
         verdicts.append(
             PrefixVerdict(
                 prefix_length=prefix_length,
@@ -143,6 +132,7 @@ def evaluate(instance: Instance) -> OracleResult:
                 possible=any_risk,
                 certain=certain,
                 certain_episode=certain_episode,
+                c_union=c_union,
             )
         )
         if any_risk and tau_possible is None:
@@ -151,6 +141,8 @@ def evaluate(instance: Instance) -> OracleResult:
             tau_certain = prefix_length
         if certain_episode and tau_certain_episode is None:
             tau_certain_episode = prefix_length
+        if c_union and tau_c_union is None:
+            tau_c_union = prefix_length
         if not consistent and tau_inconsistent is None:
             tau_inconsistent = prefix_length
     return OracleResult(
@@ -159,4 +151,5 @@ def evaluate(instance: Instance) -> OracleResult:
         tau_certain=tau_certain,
         tau_certain_episode=tau_certain_episode,
         tau_inconsistent=tau_inconsistent,
+        tau_c_union=tau_c_union,
     )

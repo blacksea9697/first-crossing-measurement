@@ -2,6 +2,8 @@
 
 A state consists of the retained assignments and the candidate sets for each
 episode. Merging identical states preserves the number of feasible histories.
+For C-UNION, at least one episode must have at most K distinct candidates
+across all feasible states. Repeated histories contribute the same IDs.
 
 The evaluator receives the full instance and indexes all links up front.
 Only links with both endpoints present constrain the current verdict.
@@ -86,10 +88,11 @@ class TurnMetrics:
     # A fixed episode is identifying-size in every world; asset IDs may differ.
     certain_episode: bool  # exists-episode forall-world; implies certain
     transition_ns: int  # state expansion + merge
-    verdict_ns: int  # risk evaluation + Possible/Certain
+    verdict_ns: int  # evaluation of all four risk conditions
     telemetry_ns: int  # metric collection (not part of the algorithm)
     update_ns: int  # end-to-end decision latency = transition + verdict
     total_ns: int  # transition + verdict + telemetry
+    c_union: bool = False
 
     @property
     def certain_any(self) -> bool:
@@ -112,6 +115,7 @@ class DPResult:
     tau_certain: int | None
     tau_certain_episode: int | None
     tau_inconsistent: int | None
+    tau_c_union: int | None = None
 
     @property
     def p_max(self) -> int:
@@ -311,14 +315,14 @@ def evaluate(
     tau_possible: int | None = None
     tau_certain: int | None = None
     tau_certain_episode: int | None = None
+    tau_c_union: int | None = None
     tau_inconsistent: int | None = None
-    # t=0 semantics: if some anchor is already identified before any fragment,
-    # onset is 0 (every assignment interpretation shares the initial vector,
-    # so the identified episode is fixed across worlds — both notions fire).
+    # At t=0 the anchors form the only vector, so all four conditions agree.
     if _risk(initial_vector, instance.threshold_k):
         tau_possible = 0
         tau_certain = 0
         tau_certain_episode = 0
+        tau_c_union = 0
     arrived: set[str] = set()
     closed: set[str] = set()
 
@@ -402,11 +406,17 @@ def evaluate(
         possible = False
         all_risk = consistent
         stable = [True] * episode_count
+        # Later links can eliminate states, so rebuild the unions at each prefix.
+        pooled: list[set[str]] = [set() for _ in instance.episodes]
         for _, vector in states:
             world_risk = False
-            for index in range(episode_count):
-                if identified(vector[index], instance.threshold_k):
+            for index, candidates in enumerate(vector):
+                if identified(candidates, instance.threshold_k):
                     world_risk = True
+                    # Once an episode fails C-FIXED or its union exceeds K,
+                    # more states cannot restore C-UNION at this prefix.
+                    if stable[index] and len(pooled[index]) <= instance.threshold_k:
+                        pooled[index].update(candidates)
                 else:
                     stable[index] = False
             if world_risk:
@@ -415,6 +425,10 @@ def evaluate(
                 all_risk = False
         certain = consistent and possible and all_risk
         certain_episode = consistent and any(stable)
+        c_union = consistent and any(
+            fixed and identified(frozenset(pool), instance.threshold_k)
+            for fixed, pool in zip(stable, pooled)
+        )
         verdict_ns = perf_counter_ns() - verdict_started
 
         telemetry_started = perf_counter_ns()
@@ -442,6 +456,7 @@ def evaluate(
                 possible=possible,
                 certain=certain,
                 certain_episode=certain_episode,
+                c_union=c_union,
                 transition_ns=transition_ns,
                 verdict_ns=verdict_ns,
                 telemetry_ns=telemetry_ns,
@@ -455,6 +470,8 @@ def evaluate(
             tau_certain = prefix_length
         if certain_episode and tau_certain_episode is None:
             tau_certain_episode = prefix_length
+        if c_union and tau_c_union is None:
+            tau_c_union = prefix_length
         if not consistent and tau_inconsistent is None:
             tau_inconsistent = prefix_length
         if on_turn is not None:
@@ -468,4 +485,5 @@ def evaluate(
         tau_certain=tau_certain,
         tau_certain_episode=tau_certain_episode,
         tau_inconsistent=tau_inconsistent,
+        tau_c_union=tau_c_union,
     )
