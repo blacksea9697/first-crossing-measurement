@@ -6,16 +6,19 @@ When messages lose their chat labels, how soon can the clues identify a speaker?
 
 Each chat starts with three possible speakers, A, B and C. A candidate must match every clue assigned to that chat. At **K = 1**, a chat is at risk when only one candidate remains.
 
-| Clue | Matching candidates | Source chat | First crossing |
-| --- | --- | --- | --- |
-| 1 | {A, B} | Unknown | None |
-| 2 | {B, C} | Unknown | **POSSIBLE** |
-| 3 | {B} | Unknown | **CERTAIN-ANY** |
-| 4 | {B} | Chat 1 | **C-FIXED** |
+| Clue | Matches | Chat |
+| --- | --- | --- |
+| 1 | {A, B} | Unknown |
+| 2 | {B, C} | Unknown |
+| 3 | {B} | Unknown |
+| 4 | {B} | Chat 1 |
 
-- **Clue 2.** If both clues came from the same chat, only B fits. If they came from different chats, each still has two candidates.
-- **Clue 3.** Only B fits this clue, so every valid assignment puts at least one chat at risk. Which chat depends on the assignment.
-- **Clue 4.** This clue belongs to Chat 1, so only B fits that chat in every valid assignment. “Fixed” refers to the chat. In general, the remaining candidate can vary across assignments.
+- **Clue 2** `POSSIBLE`<br>
+  If both clues came from the same chat, only B fits. If they came from different chats, each still has two candidates.
+- **Clue 3** `CERTAIN-ANY`<br>
+  Only B fits this clue, so every valid assignment puts at least one chat at risk. Which chat depends on the assignment.
+- **Clue 4** `C-FIXED`<br>
+  This clue belongs to Chat 1, so only B fits that chat in every valid assignment. “Fixed” refers to the chat. In general, the remaining candidate can vary across assignments.
 
 ## How it works
 
