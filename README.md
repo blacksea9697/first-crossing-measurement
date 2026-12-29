@@ -58,9 +58,9 @@ The table shows **valid histories → DP states** at the final step of each exam
 
 ## Relation to PaCIR
 
-[PaCIR](https://github.com/PLASS-Lab/PaCIR) uses SAT and bipartite matching to determine when re-identification risk first becomes possible or certain. It requires distinct individuals to be matched to distinct identities.
+[PaCIR](https://github.com/PLASS-Lab/PaCIR) considers different ways of grouping clues by subject and uses SAT and bipartite matching to assess re-identification risk under each valid grouping.
 
-First-Crossing assigns messages to a fixed set of chats and allows the same person to speak in multiple chats. Using dynamic programming, it also distinguishes when a specific chat is known to be at risk (`C-FIXED`) from when its speaker can be uniquely identified (`C-UNION`) at K = 1.
+First-Crossing considers different ways of assigning messages to a fixed set of chats. It maintains candidate sets independently for each chat and uses dynamic programming to measure when each of four risk conditions first holds. At K = 1, it distinguishes knowing which chat is at risk (`C-FIXED`) from knowing who its speaker is (`C-UNION`).
 
 ## Run the demo
 
